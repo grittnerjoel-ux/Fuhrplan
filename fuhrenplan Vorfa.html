@@ -1,0 +1,220 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Fuhrplan Vorfaplast Cloud</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; background-color: #f2f2f7; }
+        .ios-card { background: white; border-radius: 12px; box-shadow: 0 1px 3px rgba(0,0,0,0.1); margin-bottom: 12px; padding: 16px; }
+        .ios-input { background: #e9e9eb; border-radius: 8px; padding: 12px; width: 100%; border: none; margin-bottom: 10px; font-size: 16px; outline: none; }
+        .btn-blue { background: #007aff; color: white; font-weight: 600; padding: 14px; border-radius: 10px; width: 100%; text-align: center; }
+        .btn-green { background: #34c759; color: white; font-weight: 600; padding: 14px; border-radius: 10px; width: 100%; text-align: center; }
+        .status-badge { padding: 4px 12px; border-radius: 20px; font-size: 12px; font-weight: bold; }
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+
+    <div id="login-screen" class="flex items-center justify-center min-h-screen p-6">
+        <div class="bg-white p-8 rounded-3xl shadow-2xl w-full max-w-md">
+            <h1 class="text-2xl font-bold mb-6 text-center text-gray-800">Vorfaplast Login</h1>
+            <input id="login-email" type="email" placeholder="E-Mail" class="ios-input">
+            <input id="login-pass" type="password" placeholder="Passwort" class="ios-input">
+            <button id="btn-login" class="btn-blue mt-2">Anmelden</button>
+        </div>
+    </div>
+
+    <div id="app-screen" class="hidden min-h-screen pb-20">
+        <nav class="bg-white p-4 shadow-sm flex justify-between items-center sticky top-0 z-50">
+            <h2 class="font-bold text-lg text-blue-600">Fuhrplan Cloud</h2>
+            <button id="btn-logout" class="text-red-500 font-medium">Abmelden</button>
+        </nav>
+
+        <div class="p-4 max-w-2xl mx-auto">
+            <div class="flex bg-gray-200 p-1 rounded-xl mb-6">
+                <button onclick="switchTab('buero')" id="tab-buero" class="flex-1 py-2 rounded-lg text-sm font-bold bg-white shadow-sm">NEU</button>
+                <button onclick="switchTab('liste')" id="tab-liste" class="flex-1 py-2 rounded-lg text-sm font-bold">AKTUELL</button>
+                <button onclick="switchTab('archiv')" id="tab-archiv" class="flex-1 py-2 rounded-lg text-sm font-bold">ARCHIV</button>
+            </div>
+
+            <div id="section-buero" class="ios-card">
+                <h3 class="font-bold mb-4">Neuer Auftrag</h3>
+                <input id="inp-lsnr" placeholder="LS-Nummer" class="ios-input">
+                <input id="inp-kunde" placeholder="Kunde" class="ios-input">
+                <input id="inp-objekt" placeholder="Objekt" class="ios-input">
+                <input id="inp-adresse" placeholder="Adresse / Ort" class="ios-input">
+                <input id="inp-termin" type="date" class="ios-input">
+                <select id="inp-typ" class="ios-input">
+                    <option value="Lieferung">Lieferung</option>
+                    <option value="Abholung">Abholung</option>
+                </select>
+                <button id="btn-save" class="btn-green mt-2">In Cloud speichern</button>
+            </div>
+
+            <div id="section-liste" class="hidden space-y-3"></div>
+
+            <div id="section-archiv" class="hidden space-y-3 text-center text-gray-500">
+                <p>Abgeschlossene Aufträge der letzten 2 Jahre</p>
+                <div id="archiv-liste" class="mt-4"></div>
+            </div>
+        </div>
+    </div>
+
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-app.js";
+        import { getFirestore, collection, addDoc, query, onSnapshot, updateDoc, doc, deleteDoc, orderBy } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-firestore.js";
+        import { getAuth, signInWithEmailAndPassword, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/10.7.1/firebase-auth.js";
+
+        const firebaseConfig = {
+            apiKey: "AIzaSyCbjCIOiXHIMNUPVYZTgbThOPQ8Gc98_uw",
+            authDomain: "fuhrplan-vorfaplast.firebaseapp.com",
+            projectId: "fuhrplan-vorfaplast",
+            storageBucket: "fuhrplan-vorfaplast.firebasestorage.app",
+            messagingSenderId: "44101019440",
+            appId: "1:44101019440:web:61ab44e02ce4bbb4d7caf5"
+        };
+
+        const app = initializeApp(firebaseConfig);
+        const db = getFirestore(app);
+        const auth = getAuth(app);
+
+        let orders = [];
+
+        // --- AUTH ---
+        document.getElementById('btn-login').onclick = async () => {
+            const email = document.getElementById('login-email').value;
+            const pass = document.getElementById('login-pass').value;
+            try { await signInWithEmailAndPassword(auth, email, pass); } 
+            catch (e) { alert("Login fehlgeschlagen. Bitte E-Mail und Passwort prüfen."); }
+        };
+
+        document.getElementById('btn-logout').onclick = () => signOut(auth);
+
+        onAuthStateChanged(auth, (user) => {
+            if (user) {
+                document.getElementById('login-screen').classList.add('hidden');
+                document.getElementById('app-screen').classList.remove('hidden');
+                startSync();
+            } else {
+                document.getElementById('login-screen').classList.remove('hidden');
+                document.getElementById('app-screen').classList.add('hidden');
+            }
+        });
+
+        // --- DATEN ---
+        function startSync() {
+            const q = query(collection(db, "orders"), orderBy("timestamp", "desc"));
+            onSnapshot(q, (snapshot) => {
+                orders = snapshot.docs.map(d => ({ id: d.id, ...d.data() }));
+                autoCleanup();
+                renderAll();
+            });
+        }
+
+        async function autoCleanup() {
+            const limit = Date.now() - (730 * 24 * 60 * 60 * 1000);
+            orders.forEach(async (o) => {
+                if (o.timestamp < limit) await deleteDoc(doc(db, "orders", o.id));
+            });
+        }
+
+        document.getElementById('btn-save').onclick = async () => {
+            const data = {
+                lsnr: document.getElementById('inp-lsnr').value,
+                kunde: document.getElementById('inp-kunde').value,
+                objekt: document.getElementById('inp-objekt').value,
+                adresse: document.getElementById('inp-adresse').value,
+                termin: document.getElementById('inp-termin').value,
+                typ: document.getElementById('inp-typ').value,
+                status: 'Geplant',
+                photos: [],
+                timestamp: Date.now()
+            };
+            if(!data.lsnr || !data.kunde) return alert("LS-Nr und Kunde fehlen!");
+            await addDoc(collection(db, "orders"), data);
+            alert("Auftrag gespeichert!");
+            ['inp-lsnr','inp-kunde','inp-objekt','inp-adresse','inp-termin'].forEach(id => document.getElementById(id).value = '');
+            switchTab('liste');
+        };
+
+        // --- UI LOGIK ---
+        window.switchTab = (tab) => {
+            document.querySelectorAll('#section-buero, #section-liste, #section-archiv').forEach(s => s.classList.add('hidden'));
+            document.querySelectorAll('#role-nav button').forEach(b => b.classList.remove('bg-white', 'shadow-sm'));
+            
+            document.getElementById('section-' + tab).classList.remove('hidden');
+            document.getElementById('tab-' + tab).classList.add('bg-white', 'shadow-sm');
+        };
+
+        window.updateStatus = async (id, newStatus) => {
+            await updateDoc(doc(db, "orders", id), { status: newStatus });
+        };
+
+        window.handlePhoto = async (id, input) => {
+            if (!input.files[0]) return;
+            const reader = new FileReader();
+            reader.onload = (e) => {
+                const img = new Image();
+                img.onload = async () => {
+                    const canvas = document.createElement('canvas');
+                    const scale = 600 / img.width;
+                    canvas.width = 600;
+                    canvas.height = img.height * scale;
+                    const ctx = canvas.getContext('2d');
+                    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+                    const base64 = canvas.toDataURL('image/jpeg', 0.6);
+                    
+                    const order = orders.find(o => o.id === id);
+                    const pList = [...(order.photos || []), base64];
+                    await updateDoc(doc(db, "orders", id), { photos: pList });
+                };
+                img.src = e.target.result;
+            };
+            reader.readAsDataURL(input.files[0]);
+        };
+
+        function renderAll() {
+            const listArea = document.getElementById('section-liste');
+            const archivArea = document.getElementById('archiv-liste');
+            listArea.innerHTML = "";
+            archivArea.innerHTML = "";
+
+            orders.forEach(o => {
+                const html = `
+                    <div class="ios-card">
+                        <div class="flex justify-between items-start mb-2">
+                            <div>
+                                <div class="text-xs text-blue-500 font-bold">${o.typ.toUpperCase()}</div>
+                                <div class="text-lg font-bold">${o.kunde}</div>
+                                <div class="text-sm text-gray-500">${o.objekt}</div>
+                            </div>
+                            <span class="status-badge ${o.status === 'Erledigt' ? 'bg-green-100 text-green-700' : 'bg-blue-100 text-blue-700'}">${o.status}</span>
+                        </div>
+                        <div class="text-sm border-t pt-2 mt-2">
+                            <p>📍 ${o.adresse}</p>
+                            <p>📄 LS: ${o.lsnr}</p>
+                            <p>📅 Termin: ${o.termin}</p>
+                        </div>
+                        
+                        <div class="flex gap-2 mt-4">
+                            ${o.status !== 'Erledigt' ? `<button onclick="updateStatus('${o.id}', 'Erledigt')" class="flex-1 bg-green-500 text-white py-2 rounded-lg text-sm font-bold">Abschliessen</button>` : ''}
+                            <label class="flex-1 bg-gray-200 text-center py-2 rounded-lg text-sm font-bold cursor-pointer">
+                                📷 Foto
+                                <input type="file" accept="image/*" capture="camera" class="hidden" onchange="handlePhoto('${o.id}', this)">
+                            </label>
+                        </div>
+
+                        <div class="flex flex-wrap gap-2 mt-3">
+                            ${(o.photos || []).map(p => `<img src="${p}" class="w-16 h-16 object-cover rounded-lg border">`).join('')}
+                        </div>
+                    </div>
+                `;
+                if(o.status === 'Erledigt') archivArea.innerHTML += html;
+                else listArea.innerHTML += html;
+            });
+        }
+    </script>
+</body>
+</html>
